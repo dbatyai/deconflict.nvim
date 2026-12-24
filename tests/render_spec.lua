@@ -40,14 +40,29 @@ local function setup(lines, incoming)
   for _, r in ipairs(regions) do
     r.incoming = incoming
   end
-  return bufnr, { tick = 0, markers = markers, regions = regions }
+  return bufnr, { tick = 0, markers = markers, regions = regions, segments = parser.segments(markers) }
+end
+
+---Segment extmarks: { start_row, start_col, end_row, end_col, hl_group, hl_eol } (0-indexed), sorted.
+local function segs(bufnr)
+  local out = {}
+  for _, m in ipairs(marks(bufnr)) do
+    local d = m[4]
+    if d.hl_group and d.hl_eol then
+      out[#out + 1] = { m[2], m[3], d.end_row, d.end_col, d.hl_group }
+    end
+  end
+  table.sort(out, function(a, b)
+    return a[1] < b[1]
+  end)
+  return out
 end
 
 local OPTS = { highlight_incoming = true, incoming_label = "Incoming" }
 
 local function ranges(bufnr)
   return vim.tbl_filter(function(m)
-    return m[4].hl_group ~= nil
+    return m[4].hl_group ~= nil and not m[4].hl_eol
   end, marks(bufnr))
 end
 
@@ -73,13 +88,45 @@ local function virt(bufnr)
 end
 
 describe("render.draw", function()
-  it("draws range marks for stray markers but no line marks", function()
+  it("draws range and line marks for stray markers", function()
     local bufnr, snap = setup({ "text", "=======", "more" })
     render.draw(bufnr, snap, OPTS)
     local r = ranges(bufnr)
     eq(1, #r)
     eq({ 1, 0, 1, 7, "DeconflictMarkerSeparator" }, { r[1][2], r[1][3], r[1][4].end_row, r[1][4].end_col, r[1][4].hl_group })
-    eq({}, lines_hl(bufnr))
+    eq({ [2] = "DeconflictMarkerSeparatorLine" }, lines_hl(bufnr))
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+  end)
+
+  it("draws line marks but no segment for an unpairable marker pair", function()
+    local bufnr, snap = setup({ "<<<<<<<", "asd", ">>>>>>>" })
+    render.draw(bufnr, snap, OPTS)
+    eq({ [1] = "DeconflictMarkerOursLine", [3] = "DeconflictMarkerTheirsLine" }, lines_hl(bufnr))
+    eq({}, segs(bufnr))
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+  end)
+
+  it("draws one extmark per segment from end of open line to start of close line", function()
+    local bufnr, snap = setup({ "=======", "foo", ">>>>>>>" })
+    render.draw(bufnr, snap, OPTS)
+    eq({ { 0, 7, 2, 0, "DeconflictTheirs" } }, segs(bufnr))
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+
+    bufnr, snap = setup({ "<<<<<<< a", "o1", "o2", "||||||| b", "=======", "t", ">>>>>>> c" })
+    render.draw(bufnr, snap, OPTS)
+    eq({
+      { 0, 9, 3, 0, "DeconflictOurs" },
+      { 3, 9, 4, 0, "DeconflictBase" },
+      { 4, 7, 6, 0, "DeconflictTheirs" },
+    }, segs(bufnr))
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+  end)
+
+  it("grows a segment extmark when lines are inserted inside it", function()
+    local bufnr, snap = setup({ "<<<<<<< a", "o", "=======", ">>>>>>> b" })
+    render.draw(bufnr, snap, OPTS)
+    vim.api.nvim_buf_set_lines(bufnr, 1, 1, false, { "new1", "new2" })
+    eq({ { 0, 9, 4, 0, "DeconflictOurs" }, { 4, 7, 5, 0, "DeconflictTheirs" } }, segs(bufnr))
     vim.api.nvim_buf_delete(bufnr, { force = true })
   end)
 
@@ -105,15 +152,14 @@ describe("render.draw", function()
     vim.api.nvim_buf_delete(bufnr, { force = true })
   end)
 
-  it("draws line marks for matched regions, skipping empty sides and stray markers", function()
+  it("draws marker line marks for every marker, matched or stray", function()
     local bufnr, snap = setup({ ">>>>>>> stray", "<<<<<<< a", "|||||||", "o", "=======", "t", ">>>>>>> b" })
     render.draw(bufnr, snap, OPTS)
     eq({
+      [1] = "DeconflictMarkerTheirsLine",
       [2] = "DeconflictMarkerOursLine",
       [3] = "DeconflictMarkerBaseLine",
-      [4] = "DeconflictBase",
       [5] = "DeconflictMarkerSeparatorLine",
-      [6] = "DeconflictTheirs",
       [7] = "DeconflictMarkerTheirsLine",
     }, lines_hl(bufnr))
     vim.api.nvim_buf_delete(bufnr, { force = true })
@@ -124,9 +170,9 @@ describe("render.draw", function()
     render.draw(bufnr, snap, OPTS)
     local lo, hi = math.huge, -math.huge
     for _, m in ipairs(marks(bufnr)) do
-      if m[4].hl_group then
+      if m[4].hl_group and not m[4].hl_eol then
         lo = math.min(lo, m[4].priority)
-      elseif m[4].line_hl_group then
+      elseif m[4].line_hl_group or m[4].hl_eol then
         hi = math.max(hi, m[4].priority)
       end
     end
@@ -179,7 +225,7 @@ describe("render.draw", function()
     local bufnr, snap = setup({ "=======" })
     render.draw(bufnr, snap, OPTS)
     render.draw(bufnr, snap, OPTS)
-    eq(2, #marks(bufnr))
+    eq(4, #marks(bufnr))
     vim.api.nvim_buf_delete(bufnr, { force = true })
   end)
 end)

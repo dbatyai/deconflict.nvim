@@ -84,23 +84,30 @@ local function draw_ranges(bufnr, marker)
   return nil
 end
 
----Line layer for one matched region: marker lines and side bodies.
+---Line layer for one marker: full-line marker highlight, regardless of region membership.
 ---@param bufnr integer
----@param region Region
+---@param marker Marker
 ---@return nil
-local function draw_lines(bufnr, region)
-  for _, marker in pairs(region.markers) do
-    local _, line_group = marker_groups(marker.kind)
-    line_mark(bufnr, marker.lnum, line_group)
-  end
-  for _, key in ipairs({ "ours", "base", "theirs" }) do
-    local body = region[key]
-    if body then
-      for lnum = body.first, body.last do
-        line_mark(bufnr, lnum, highlight.names[key])
-      end
-    end
-  end
+local function draw_marker_line(bufnr, marker)
+  local _, line_group = marker_groups(marker.kind)
+  line_mark(bufnr, marker.lnum, line_group)
+  return nil
+end
+
+---Body layer for one segment: a single multi-line ranged extmark.
+---@param bufnr integer
+---@param segment Segment
+---@return nil
+local function draw_segment(bufnr, segment)
+  local row = segment.open.lnum - 1
+  local line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ""
+  vim.api.nvim_buf_set_extmark(bufnr, M.namespace(), row, #line, {
+    end_row = segment.close.lnum - 1,
+    end_col = 0,
+    hl_group = highlight.names[segment.kind],
+    hl_eol = true,
+    priority = LINE_PRIORITY,
+  })
   return nil
 end
 
@@ -136,9 +143,12 @@ function M.draw(bufnr, snapshot, opts)
 
   for _, marker in ipairs(snapshot.markers) do
     draw_ranges(bufnr, marker)
+    draw_marker_line(bufnr, marker)
+  end
+  for _, segment in ipairs(snapshot.segments) do
+    draw_segment(bufnr, segment)
   end
   for _, region in ipairs(snapshot.regions) do
-    draw_lines(bufnr, region)
     draw_incoming(bufnr, region, opts)
   end
   return nil

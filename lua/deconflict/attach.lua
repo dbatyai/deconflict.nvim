@@ -46,41 +46,28 @@ local function stop_timer(state)
   return nil
 end
 
----Keep only markers referenced by `regions` when the buffer's filetype is strict.
----@param bufnr integer
----@param markers Marker[]
----@param regions Region[]
----@return Marker[]
-local function strict_filter(bufnr, markers, regions)
-  if not vim.tbl_contains(config.get().strict_filetypes, vim.bo[bufnr].filetype) then
-    return markers
-  end
-
-  local kept = {}
-  for _, region in ipairs(regions) do
-    for _, marker in pairs(region.markers) do
-      kept[marker] = true
-    end
-  end
-  return vim.tbl_filter(function(marker)
-    return kept[marker] == true
-  end, markers)
-end
-
----Build a fresh snapshot: scan, match, strict filter, stamp incoming side.
+---Build a fresh snapshot via `parser.build`, then stamp incoming side and tick.
 ---@param bufnr integer
 ---@return Snapshot
 local function build_snapshot(bufnr)
-  local markers = parser.scan_buf(bufnr)
-  local regions = parser.match(markers)
-  markers = strict_filter(bufnr, markers, regions)
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return { tick = 0, markers = {}, regions = {}, segments = {} }
+  end
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local strict = vim.tbl_contains(config.get().strict_filetypes, vim.bo[bufnr].filetype)
+  local built = parser.build(lines, { strict = strict })
 
   local incoming = git.incoming_side(bufnr)
-  for _, region in ipairs(regions) do
+  for _, region in ipairs(built.regions) do
     region.incoming = incoming
   end
 
-  return { tick = vim.api.nvim_buf_get_changedtick(bufnr), markers = markers, regions = regions }
+  return {
+    tick = vim.api.nvim_buf_get_changedtick(bufnr),
+    markers = built.markers,
+    regions = built.regions,
+    segments = built.segments,
+  }
 end
 
 local do_refresh
@@ -217,7 +204,7 @@ end
 function M.snapshot(bufnr)
   local tick = vim.api.nvim_buf_get_changedtick(bufnr)
   if not M.is_attached(bufnr) then
-    return { tick = tick, markers = {}, regions = {} }
+    return { tick = tick, markers = {}, regions = {}, segments = {} }
   end
 
   local state = states[bufnr]

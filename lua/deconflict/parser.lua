@@ -37,6 +37,20 @@
 ---@field tick integer b:changedtick the snapshot was built from
 ---@field markers Marker[] every marker in the buffer, ascending lnum
 ---@field regions Region[] matched regions only
+---@field segments Segment[] side bodies between adjacent markers, ascending lnum
+
+---Body span between two adjacent markers whose kinds determine a side.
+---Lines are 1-indexed, inclusive; empty when `last < first`.
+---@class Segment
+---@field kind "ours"|"base"|"theirs"
+---@field first integer
+---@field last integer
+---@field open Marker marker preceding the body (same instance as in markers)
+---@field close Marker marker following the body
+
+---Options for `build`.
+---@class BuildOpts
+---@field strict boolean keep only markers/segments belonging to a matched region
 
 local M = {}
 
@@ -198,6 +212,77 @@ function M.match(markers)
   end
 
   return regions
+end
+
+---Adjacent marker pair ("open>close") -> segment kind.
+---@type table<string, "ours"|"base"|"theirs">
+local SEGMENT_KINDS = {
+  ["ours>base"] = "ours",
+  ["ours>separator"] = "ours",
+  ["base>separator"] = "base",
+  ["separator>theirs"] = "theirs",
+}
+
+---Pair each two adjacent markers into a Segment when the pair determines a side.
+---@param markers Marker[]
+---@return Segment[]
+function M.segments(markers)
+  vim.validate("markers", markers, "table")
+  local segments = {}
+  for i = 1, #markers - 1 do
+    local open, close = markers[i], markers[i + 1]
+    local kind = SEGMENT_KINDS[open.kind .. ">" .. close.kind]
+    if kind then
+      segments[#segments + 1] = {
+        kind = kind,
+        first = open.lnum + 1,
+        last = close.lnum - 1,
+        open = open,
+        close = close,
+      }
+    end
+  end
+  return segments
+end
+
+---Apply the strict filter: keep markers referenced by a region, and segments whose open and close are both kept.
+---@param markers Marker[]
+---@param regions Region[]
+---@param segments Segment[]
+---@return Marker[] markers
+---@return Segment[] segments
+local function strict_filter(markers, regions, segments)
+  ---@type table<Marker, boolean>
+  local kept = {}
+  for _, region in ipairs(regions) do
+    for _, marker in pairs(region.markers) do
+      kept[marker] = true
+    end
+  end
+  local kept_markers = vim.tbl_filter(function(m)
+    return kept[m] == true
+  end, markers)
+  local kept_segments = vim.tbl_filter(function(s)
+    return kept[s.open] == true and kept[s.close] == true
+  end, segments)
+  return kept_markers, kept_segments
+end
+
+---Pure snapshot assembly: scan -> match -> segments -> optional strict filter.
+---Does not read buffer, git or config state.
+---@param lines string[]
+---@param opts BuildOpts
+---@return {markers: Marker[], regions: Region[], segments: Segment[]}
+function M.build(lines, opts)
+  vim.validate("lines", lines, "table")
+  vim.validate("opts", opts, "table")
+  local markers = M.scan(lines)
+  local regions = M.match(markers)
+  local segments = M.segments(markers)
+  if opts.strict then
+    markers, segments = strict_filter(markers, regions, segments)
+  end
+  return { markers = markers, regions = regions, segments = segments }
 end
 
 return M

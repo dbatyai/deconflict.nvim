@@ -128,3 +128,105 @@ describe("parser.match", function()
     ok(r[1].markers.theirs == m[4])
   end)
 end)
+
+---Segments as { kind, first, last, open.lnum, close.lnum }.
+local function seg_tuples(segments)
+  return vim.tbl_map(function(s)
+    return { s.kind, s.first, s.last, s.open.lnum, s.close.lnum }
+  end, segments)
+end
+
+describe("parser.segments", function()
+  it("pairs a merge-style conflict", function()
+    local m = parser.scan({ "<<<<<<< a", "o", "=======", "t", ">>>>>>> b" })
+    eq({ { "ours", 2, 2, 1, 3 }, { "theirs", 4, 4, 3, 5 } }, seg_tuples(parser.segments(m)))
+  end)
+
+  it("pairs a diff3 conflict", function()
+    local m = parser.scan({ "<<<<<<< a", "o", "||||||| b", "x", "y", "=======", ">>>>>>> c" })
+    eq({ { "ours", 2, 2, 1, 3 }, { "base", 4, 5, 3, 6 }, { "theirs", 7, 6, 6, 7 } }, seg_tuples(parser.segments(m)))
+  end)
+
+  it("produces nothing for pairs that do not determine a side", function()
+    for _, lines in ipairs({
+      { "<<<<<<<", "asd", ">>>>>>>" },
+      { "<<<<<<<", "<<<<<<<" },
+      { ">>>>>>>", "=======" },
+      { "|||||||", ">>>>>>>" },
+      { "=======", "=======" },
+      { "=======" },
+      {},
+    }) do
+      eq({}, parser.segments(parser.scan(lines)))
+    end
+  end)
+
+  it("pairs partial and stray markers independently of match", function()
+    local m = parser.scan({ "=======", "foo", ">>>>>>>", "<<<<<<< a", "x", "=======" })
+    eq({ { "theirs", 2, 2, 1, 3 }, { "ours", 5, 5, 4, 6 } }, seg_tuples(parser.segments(m)))
+  end)
+
+  it("only pairs adjacent markers", function()
+    local m = parser.scan({ "<<<<<<<", ">>>>>>>", "=======" })
+    eq({}, parser.segments(m))
+  end)
+
+  it("handles adjacent conflicts", function()
+    local m = parser.scan({ "<<<<<<<", "=======", ">>>>>>>", "<<<<<<<", "=======", ">>>>>>>" })
+    eq({
+      { "ours", 2, 1, 1, 2 },
+      { "theirs", 3, 2, 2, 3 },
+      { "ours", 5, 4, 4, 5 },
+      { "theirs", 6, 5, 5, 6 },
+    }, seg_tuples(parser.segments(m)))
+  end)
+
+  it("references the same marker instances", function()
+    local m = parser.scan({ "<<<<<<<", "=======", ">>>>>>>" })
+    local s = parser.segments(m)
+    ok(s[1].open == m[1] and s[1].close == m[2])
+    ok(s[2].open == m[2] and s[2].close == m[3])
+  end)
+end)
+
+describe("parser.build", function()
+  local LINES = { "=======", "stray", ">>>>>>> s", "<<<<<<< a", "o", "=======", "t", ">>>>>>> b", "|||||||" }
+
+  it("returns everything when not strict", function()
+    local b = parser.build(LINES, { strict = false })
+    eq({ 1, 3, 4, 6, 8, 9 }, vim.tbl_map(function(m)
+      return m.lnum
+    end, b.markers))
+    eq(1, #b.regions)
+    eq({ { "theirs", 2, 2, 1, 3 }, { "ours", 5, 5, 4, 6 }, { "theirs", 7, 7, 6, 8 } }, seg_tuples(b.segments))
+  end)
+
+  it("keeps only region markers and segments when strict", function()
+    local b = parser.build(LINES, { strict = true })
+    eq({ 4, 6, 8 }, vim.tbl_map(function(m)
+      return m.lnum
+    end, b.markers))
+    eq(1, #b.regions)
+    eq({ { "ours", 5, 5, 4, 6 }, { "theirs", 7, 7, 6, 8 } }, seg_tuples(b.segments))
+    ok(b.regions[1].markers.ours == b.markers[1])
+  end)
+
+  it("drops segments with one stray end when strict", function()
+    local b = parser.build({ "<<<<<<<", "o", "=======", "t", "=======", "u", ">>>>>>>" }, { strict = true })
+    eq({}, b.regions)
+    eq({}, b.markers)
+    eq({}, b.segments)
+  end)
+
+  it("strict diff3 keeps all three segments", function()
+    local b = parser.build({ "<<<<<<<", "o", "|||||||", "x", "=======", "t", ">>>>>>>", "=======" }, { strict = true })
+    eq({ "ours", "base", "theirs" }, vim.tbl_map(function(s)
+      return s.kind
+    end, b.segments))
+    eq(4, #b.markers)
+  end)
+
+  it("handles empty input", function()
+    eq({ markers = {}, regions = {}, segments = {} }, parser.build({}, { strict = true }))
+  end)
+end)
