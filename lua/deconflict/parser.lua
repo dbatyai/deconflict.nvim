@@ -48,10 +48,6 @@
 ---@field open Marker marker preceding the body (same instance as in markers)
 ---@field close Marker marker following the body
 
----Options for `build`.
----@class BuildOpts
----@field strict boolean keep only markers/segments belonging to a matched region
-
 local M = {}
 
 ---Minimum length of a marker run.
@@ -245,44 +241,14 @@ function M.segments(markers)
   return segments
 end
 
----Apply the strict filter: keep markers referenced by a region, and segments whose open and close are both kept.
----@param markers Marker[]
----@param regions Region[]
----@param segments Segment[]
----@return Marker[] markers
----@return Segment[] segments
-local function strict_filter(markers, regions, segments)
-  ---@type table<Marker, boolean>
-  local kept = {}
-  for _, region in ipairs(regions) do
-    for _, marker in pairs(region.markers) do
-      kept[marker] = true
-    end
-  end
-  local kept_markers = vim.tbl_filter(function(m)
-    return kept[m] == true
-  end, markers)
-  local kept_segments = vim.tbl_filter(function(s)
-    return kept[s.open] == true and kept[s.close] == true
-  end, segments)
-  return kept_markers, kept_segments
-end
-
----Pure snapshot assembly: scan -> match -> segments -> optional strict filter.
+---Pure snapshot assembly: scan -> match -> segments, no filtering.
 ---Does not read buffer, git or config state.
 ---@param lines string[]
----@param opts BuildOpts
 ---@return {markers: Marker[], regions: Region[], segments: Segment[]}
-function M.build(lines, opts)
+function M.build(lines)
   vim.validate("lines", lines, "table")
-  vim.validate("opts", opts, "table")
   local markers = M.scan(lines)
-  local regions = M.match(markers)
-  local segments = M.segments(markers)
-  if opts.strict then
-    markers, segments = strict_filter(markers, regions, segments)
-  end
-  return { markers = markers, regions = regions, segments = segments }
+  return { markers = markers, regions = M.match(markers), segments = M.segments(markers) }
 end
 
 return M

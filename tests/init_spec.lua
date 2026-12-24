@@ -42,6 +42,11 @@ describe("deconflict.next / prev", function()
 
   local function with_buf(fn)
     require("deconflict.config").setup(nil)
+    local git = require("deconflict.git")
+    local unmerged = git.unmerged
+    git.unmerged = function()
+      return true
+    end
     local bufnr, cleanup = helpers.repo_buf(LINES)
     local prev = vim.api.nvim_get_current_buf()
     vim.api.nvim_set_current_buf(bufnr)
@@ -50,6 +55,7 @@ describe("deconflict.next / prev", function()
     vim.o.wrapscan = wrapscan
     vim.api.nvim_set_current_buf(prev)
     cleanup()
+    git.unmerged = unmerged
     if not okk then
       error(err, 0)
     end

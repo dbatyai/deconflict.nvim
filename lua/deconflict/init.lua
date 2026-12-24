@@ -68,7 +68,7 @@ function M.is_enabled(bufnr)
   return attach.is_attached(resolve(bufnr))
 end
 
----Get every (strict-filtered) marker of a buffer.
+---Get every marker of a buffer.
 ---@param bufnr integer|nil defaults to the current buffer
 ---@return Marker[]
 function M.get_markers(bufnr)

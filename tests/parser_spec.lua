@@ -192,41 +192,17 @@ end)
 describe("parser.build", function()
   local LINES = { "=======", "stray", ">>>>>>> s", "<<<<<<< a", "o", "=======", "t", ">>>>>>> b", "|||||||" }
 
-  it("returns everything when not strict", function()
-    local b = parser.build(LINES, { strict = false })
+  it("returns all markers, regions and segments unfiltered", function()
+    local b = parser.build(LINES)
     eq({ 1, 3, 4, 6, 8, 9 }, vim.tbl_map(function(m)
       return m.lnum
     end, b.markers))
     eq(1, #b.regions)
     eq({ { "theirs", 2, 2, 1, 3 }, { "ours", 5, 5, 4, 6 }, { "theirs", 7, 7, 6, 8 } }, seg_tuples(b.segments))
-  end)
-
-  it("keeps only region markers and segments when strict", function()
-    local b = parser.build(LINES, { strict = true })
-    eq({ 4, 6, 8 }, vim.tbl_map(function(m)
-      return m.lnum
-    end, b.markers))
-    eq(1, #b.regions)
-    eq({ { "ours", 5, 5, 4, 6 }, { "theirs", 7, 7, 6, 8 } }, seg_tuples(b.segments))
-    ok(b.regions[1].markers.ours == b.markers[1])
-  end)
-
-  it("drops segments with one stray end when strict", function()
-    local b = parser.build({ "<<<<<<<", "o", "=======", "t", "=======", "u", ">>>>>>>" }, { strict = true })
-    eq({}, b.regions)
-    eq({}, b.markers)
-    eq({}, b.segments)
-  end)
-
-  it("strict diff3 keeps all three segments", function()
-    local b = parser.build({ "<<<<<<<", "o", "|||||||", "x", "=======", "t", ">>>>>>>", "=======" }, { strict = true })
-    eq({ "ours", "base", "theirs" }, vim.tbl_map(function(s)
-      return s.kind
-    end, b.segments))
-    eq(4, #b.markers)
+    ok(b.regions[1].markers.ours == b.markers[3])
   end)
 
   it("handles empty input", function()
-    eq({ markers = {}, regions = {}, segments = {} }, parser.build({}, { strict = true }))
+    eq({ markers = {}, regions = {}, segments = {} }, parser.build({}))
   end)
 end)

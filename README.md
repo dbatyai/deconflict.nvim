@@ -2,11 +2,10 @@
 
 Highlights git conflict markers (merge, diff3 and zdiff3 styles), marks the incoming side depending on the
 operation in progress (merge/cherry-pick/revert: `theirs`; rebase: `ours`), and jumps between markers.
-Highlighting is only applied to normal file buffers inside a git repository that contain conflict markers.
+Highlighting is only applied to normal file buffers that git reports as unmerged (`git ls-files --unmerged`).
 
-Requires Neovim **0.11+** (uses `vim.fs.abspath` and the 0.11 `vim.validate` form). `git` on `$PATH` is
-optional: it is only used to check `git ls-files --unmerged` for buffers whose markers don't form a complete
-conflict region. Without it, such buffers are not highlighted. Files with complete regions are still highlighted.
+Requires Neovim **0.11+** (uses `vim.fs.abspath` and the 0.11 `vim.validate` form) and `git` on `$PATH`.
+Without git, nothing is highlighted.
 
 ## Installation
 
@@ -36,16 +35,12 @@ highlight groups and creates the autocmds. Call `setup()` only to change options
 | `highlight_incoming` | `boolean` | `true` | Show the incoming annotation. |
 | `incoming_label` | `string\|false\|nil` | `"Incoming"` | Annotation text. A falsy value disables it. |
 | `debounce` | `number` | `100` | Redraw debounce, in milliseconds. |
-| `strict_filetypes` | `string[]` | `{ "markdown", "rst", "asciidoc" }` | Filetypes where only markers that belong to a complete conflict region are kept. |
-
-A user-supplied `strict_filetypes` list replaces the default list. It is not merged with it.
 
 ```lua
 require("deconflict").setup({
   highlight_incoming = true,
   incoming_label = "Incoming",
   debounce = 100,
-  strict_filetypes = { "markdown", "rst", "asciidoc" },
 })
 ```
 
@@ -117,7 +112,7 @@ Lua API (`require("deconflict")`). `bufnr` defaults to the current buffer:
 | `enable(bufnr)` | Enable highlighting for a buffer. |
 | `disable(bufnr)` | Disable highlighting for a buffer. |
 | `is_enabled(bufnr)` | Whether highlighting is active for a buffer. |
-| `get_markers(bufnr)` | All markers in the buffer, after the strict-filetype filter. |
+| `get_markers(bufnr)` | All markers in the buffer. |
 | `get_regions(bufnr)` | Complete conflict regions in the buffer. |
 | `next()` | Jump to the next marker in the current window. |
 | `prev()` | Jump to the previous marker in the current window. |

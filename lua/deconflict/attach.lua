@@ -54,8 +54,7 @@ local function build_snapshot(bufnr)
     return { tick = 0, markers = {}, regions = {}, segments = {} }
   end
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  local strict = vim.tbl_contains(config.get().strict_filetypes, vim.bo[bufnr].filetype)
-  local built = parser.build(lines, { strict = strict })
+  local built = parser.build(lines)
 
   local incoming = git.incoming_side(bufnr)
   for _, region in ipairs(built.regions) do
@@ -72,28 +71,14 @@ end
 
 local do_refresh
 
----Evaluate the attach gate for a snapshot.
+---Evaluate the attach gate: normal buffer and git reports the file as unmerged.
 ---Returns `nil` while the unmerged check is pending; the callback re-runs the gate with the answer.
 ---@param bufnr integer
----@param snapshot Snapshot
 ---@return boolean|nil
-local function eligible(bufnr, snapshot)
+local function eligible(bufnr)
   if vim.bo[bufnr].buftype ~= "" then
     return false
   end
-
-  if not git.in_repo(bufnr) then
-    return false
-  end
-
-  if #snapshot.markers == 0 then
-    return false
-  end
-
-  if #snapshot.regions > 0 then
-    return true
-  end
-
   return git.unmerged(bufnr, function()
     if not vim.api.nvim_buf_is_valid(bufnr) then
       return
@@ -116,7 +101,7 @@ function do_refresh(bufnr)
 
   local snapshot = build_snapshot(bufnr)
 
-  if eligible(bufnr, snapshot) == false then
+  if eligible(bufnr) == false then
     M.detach(bufnr)
     return nil
   end
@@ -141,7 +126,7 @@ function M.attach(bufnr)
   end
 
   local snapshot = build_snapshot(bufnr)
-  if eligible(bufnr, snapshot) ~= true then
+  if eligible(bufnr) ~= true then
     return nil
   end
 
@@ -214,6 +199,33 @@ function M.snapshot(bufnr)
   return state.snapshot
 end
 
+---Drop cached git info and re-evaluate the gate immediately (no debounce).
+---@param bufnr integer|nil nil = all attached buffers + current buffer
+---@return nil
+function M.recheck(bufnr)
+  git.invalidate(bufnr)
+
+  local targets = { bufnr }
+  if bufnr == nil then
+    targets = vim.tbl_filter(M.is_attached, vim.tbl_keys(states))
+    local current = vim.api.nvim_get_current_buf()
+    if not vim.list_contains(targets, current) then
+      targets[#targets + 1] = current
+    end
+  end
+
+  for _, target in ipairs(targets) do
+    if vim.api.nvim_buf_is_valid(target) then
+      if M.is_attached(target) then
+        do_refresh(target)
+      else
+        M.attach(target)
+      end
+    end
+  end
+  return nil
+end
+
 ---Create the plugin's autocmds. Idempotent (augroup cleared).
 ---@return nil
 function M.setup_autocmds()
@@ -244,17 +256,17 @@ function M.setup_autocmds()
     end,
   })
 
-  vim.api.nvim_create_autocmd("FocusGained", {
+  vim.api.nvim_create_autocmd({ "FocusGained", "ShellCmdPost", "TermLeave" }, {
     group = group,
     callback = function()
-      git.invalidate(nil)
+      M.recheck(nil)
     end,
   })
 
   vim.api.nvim_create_autocmd("BufWritePost", {
     group = group,
     callback = function(args)
-      git.invalidate(args.buf)
+      M.recheck(args.buf)
     end,
   })
 
