@@ -104,6 +104,7 @@ local function draw_segment(bufnr, segment)
   vim.api.nvim_buf_set_extmark(bufnr, M.namespace(), row, #line, {
     end_row = segment.close.lnum - 1,
     end_col = 0,
+    end_right_gravity = true,
     hl_group = highlight.names[segment.kind],
     hl_eol = true,
     priority = LINE_PRIORITY,
